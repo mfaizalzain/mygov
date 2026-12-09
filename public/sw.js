@@ -278,8 +278,17 @@
    flood chip timestamps, hotel KPI modes, election vote-share bar, horizontal
    bar chart crosshair, header .badge rule, async race guards, AQI fallback
    cleanup, and /election.json + /aqi.json added to the never-intercept list
-   (retiring unused /transport_history.json). */
-const VERSION    = "mygov-v90";
+   (retiring unused /transport_history.json).
+   v91: Accessibility and contrast pass - section headings move h3 -> h2 so
+   the document outline is not a flat run of h3 under one h1, the hero
+   location chip stops announcing itself as role=status on every mutation
+   (a real live region takes over), table and map tool buttons report
+   aria-pressed/aria-current, tap targets reach 30x30 (WCAG 2.5.8), the
+   radar marquee pauses on keyboard focus and honours prefers-reduced-motion,
+   Leaflet popups and the dark OSM basemap are themed, and the postcode
+   clear button plus its placeholder are translated - so the cached shell
+   must be replaced rather than replayed. */
+const VERSION    = "mygov-v91";
 const SHELL      = `${VERSION}-shell`;
 const API_CACHE  = `${VERSION}-api`;
 const KEEP       = new Set([SHELL, API_CACHE]);
