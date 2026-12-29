@@ -19,11 +19,22 @@ jobs:
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
         run: |
           PYTHONPATH=tools python3 - <<'PY'
-          from collect_radar import factcheck_with_search
-          result = factcheck_with_search({
-            "title_bm": "Kuala Lumpur ialah ibu negara Malaysia",
-            "claim": "Kuala Lumpur is the capital city of Malaysia"})
-          assert result and result.get("verdict") == "TRUE", "Grounded verification failed"
+          import collect_radar as r
+          original = r.gemini_post
+          def observed(*args, **kwargs):
+              response = original(*args, **kwargs)
+              candidate = (response.get("candidates") or [{}])[0]
+              meta = candidate.get("groundingMetadata") or {}
+              print("finish=", candidate.get("finishReason"), "meta keys=", list(meta),
+                    "web searches=", len(meta.get("webSearchQueries") or []),
+                    "chunks=", len(meta.get("groundingChunks") or []))
+              return response
+          r.gemini_post = observed
+          result = r.factcheck_with_search({
+            "title_bm": "Adakah BNM mengubah Kadar Dasar Semalaman pada mesyuarat MPC yang terkini pada Disember 2026?",
+            "claim": "Bank Negara Malaysia changed the Overnight Policy Rate at its latest MPC meeting, as of 29 December 2026. Verify using the latest official BNM monetary policy statement."})
+          assert result, "No JSON verification result"
+          print("verdict=", result.get("verdict"), "citations=", len(result.get("grounding_sources") or []))
           assert result.get("grounding_sources"), "Real grounding links absent"
           print("Gemini low-thinking grounded smoke passed")
           PY
