@@ -14,6 +14,7 @@ Fallback: keyword-frequency clustering if the API call fails — never crash.
 import json, os, re, html, sys, time, datetime, email.utils, urllib.request, urllib.error, hashlib
 from collector_llm import collector_json
 import xml.etree.ElementTree as ET
+from urllib.parse import urlsplit
 from collections import Counter
 
 OUT = "public/radar.json"
@@ -21,6 +22,7 @@ HISTORY = "tools/radar_history.json"
 HISTORY_DAYS = 7
 UA = {"User-Agent": "mygov-radar/0.1 (+https://malaysia-at-a-glance.com)"}
 GEMINI_MODEL = "gemini-flash-latest"
+GROUNDED_MODEL = "gemini-3.8-flash"
 
 NEWS_FEEDS = [
     # /rss is Malay Mail's "All" feed — mostly world & lifestyle wire copy.
@@ -500,6 +502,31 @@ def backfill_urls(issues, signals):
     return issues
 
 
+def grounding_sources(candidate):
+    """Only source links from Google response metadata, never model JSON."""
+    metadata = candidate.get("groundingMetadata") or {}
+    found, seen = [], set()
+    for chunk in metadata.get("groundingChunks") or []:
+        web = chunk.get("web") or {}
+        url = web.get("uri")
+        if not isinstance(url, str):
+            continue
+        try:
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                continue
+        except ValueError:
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        title = str(web.get("title") or parsed.hostname)
+        found.append({"name": title, "title": title, "url": url})
+        if len(found) >= 5:
+            break
+    return found
+
+
 def factcheck_with_search(issue):
     """Grounded fact-check via Gemini + Google Search for ONE issue to get detailed facts.
 
@@ -532,9 +559,10 @@ Rules:
     body = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
         "tools": [{"google_search": {}}],
-        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 4096},
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 3072,
+                             "thinkingConfig": {"thinkingLevel": "low"}},
     }).encode()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GROUNDED_MODEL}:generateContent?key={key}"
     try:
         d = gemini_post(url, body, timeout=60)
         text = d["candidates"][0]["content"]["parts"][0]["text"]
@@ -542,7 +570,8 @@ Rules:
             return None
         parsed = parse_json_text(text)
         verdict = parsed.get("verdict", "UNVERIFIED")
-        grounded = bool((d["candidates"][0].get("groundingMetadata") or {}).get("groundingChunks"))
+        citations = grounding_sources(d["candidates"][0])
+        grounded = bool(citations)
         # A confident claim without actual search citations is not verified.
         if not grounded or verdict not in ("TRUE", "FALSE", "PARTLY_TRUE", "UNVERIFIED"):
             verdict = "UNVERIFIED"
@@ -557,7 +586,8 @@ Rules:
             "claim": parsed.get("claim") or issue.get("claim") or title,
             "fact_details": (parsed.get("fact_details") or parsed.get("reason")) if grounded else None,
             "reason": parsed.get("reason") if grounded else None,
-            "sources": parsed.get("sources", []) if grounded else [],
+            "sources": [c["name"] for c in citations],
+            "grounding_sources": citations,
             "_cacheable": grounded and verdict != "UNVERIFIED"
         }
     except Exception as e:

@@ -153,6 +153,18 @@ class TestRadarCache(unittest.TestCase):
             grounded = radar.factcheck_with_search({"title_bm":"Tajuk"})
         self.assertEqual(grounded["verdict"], "TRUE")
         self.assertTrue(grounded["_cacheable"])
+        self.assertEqual(grounded["grounding_sources"][0]["url"], "https://example.com")
+        self.assertEqual(grounded["sources"], ["example.com"])
+
+    def test_bad_search_source_not_accepted(self):
+        metadata = {"groundingMetadata":{"groundingChunks":[
+            {"web":{"uri":"javascript:alert(1)"}},
+            {"web":{"uri":"https://user@bad.example"}},
+            {"web":{"uri":"http://insecure.example"}},
+            {"web":{"uri":"https://good.example/article","title":"Cited article"}},
+        ]}}
+        self.assertEqual(radar.grounding_sources(metadata), [
+            {"url":"https://good.example/article","name":"Cited article","title":"Cited article"}])
 
     def test_daily_main_reuses_fresh_grounded_claim(self):
         import copy

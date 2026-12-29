@@ -1,0 +1,29 @@
+name: Collector grounding smoke
+on:
+  push:
+    branches: [dot/deepseek-cost-reduction]
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'mfaizalzain/mygov' && github.ref == 'refs/heads/dot/deepseek-cost-reduction'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+      - name: Grounded Gemini endpoint test (public sample, no publishing)
+        env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+        run: |
+          PYTHONPATH=tools python3 - <<'PY'
+          from collect_radar import factcheck_with_search
+          result = factcheck_with_search({
+            "title_bm": "Kuala Lumpur ialah ibu negara Malaysia",
+            "claim": "Kuala Lumpur is the capital city of Malaysia"})
+          assert result and result.get("verdict") == "TRUE", "Grounded verification failed"
+          assert result.get("grounding_sources"), "Real grounding links absent"
+          print("Gemini low-thinking grounded smoke passed")
+          PY

@@ -41,9 +41,9 @@ same rate-limit rules as the app.
 | Postcodes | Pos Malaysia | Searchable postcode → city → state reference |
 | Transport | KTMB, Prasarana, Malaysia Airports | GTFS schedules - route/stop search, nearest stops, busiest routes, LRT/MRT metro line diagram; live arrivals & departures board for 13 airports (FIDS) |
 | Live (sub-block of Public Transport) | KTMB, Prasarana | KTMB GTFS-Realtime trains + **800+ live Rapid KL buses from Prasarana's official kiosk feed** on a clustered live map, with route chips (click to filter) and tooltips |
-| Trend Radar | News (Bernama, Malay Mail, FMT, Utusan, Astro Awani) + Sebenarnya.my | Dual-mode intelligence carousel: **🔥 Viral & Fact-Checks** (Top-10 hot issues clustered daily by Gemini with Sebenarnya fact-check status & claim verification) and **⚡ Breaking News** (live multi-agency breaking news wire with category filters and article reading modals) |
+| Trend Radar | News (Bernama, Malay Mail, FMT, Utusan, Astro Awani) + Sebenarnya.my | Dual-mode intelligence carousel: **🔥 Viral & Fact-Checks** (Top-10 hot issues clustered daily by DeepSeek (Gemini fallback) with Sebenarnya fact-check status & claim verification) and **⚡ Breaking News** (live multi-agency breaking news wire with category filters and article reading modals) |
 | Forecasts | Derived | 14-day projections on the daily count series that measurably beat a naive guess, drawn as a dashed extension with an 80% band |
-| Travel Outlook (hero band) | mycal holiday + KPM school calendars, Gemini | the next 8 weeks of peak travel periods - school breaks, public holidays and long weekends with impact badges and a one-line English outlook each, plus tips to travel around them, with the next-holiday and school-session chips riding under the band |
+| Travel Outlook (hero band) | mycal holiday + KPM school calendars, DeepSeek (Gemini fallback) | the next 8 weeks of peak travel periods - school breaks, public holidays and long weekends with impact badges and a one-line English outlook each, plus tips to travel around them, with the next-holiday and school-session chips riding under the band |
 
 ---
 
@@ -117,13 +117,13 @@ Trend Radar provides a zero-clutter segmented switcher in its header band to tog
 GitHub Actions (collect_radar.yml)     Hermes cron (digest, 10 PM MYT)
   daily 9 AM MYT (or manual dispatch)      reads live radar.json
   python3 tools/collect_radar.py            sends top-5 to Telegram
-  GOOGLE_API_KEY secret → Gemini cluster    (no collecting - read-only)
+  DEEPSEEK_API_KEY secret → DeepSeek cluster    (no collecting - read-only)
   commit + push radar.json
   Cloudflare auto-deploy → malaysia-at-a-glance.com/radar.json
 ```
 
-- **Collector:** `tools/collect_radar.py` - RSS fetch across 6 major Malaysian news outlets, Gemini clustering with JSON-rescue parsing, grounded fact-checking, breaking news HTML cleaning/deduplication, and URL backfilling. Falls back to deterministic keyword clustering if the Gemini API call fails.
-- **Repo secret required:** `GOOGLE_API_KEY` (Gemini API key) - without it the collector degrades to keyword clustering in CI.
+- **Collector:** `tools/collect_radar.py` - RSS fetch across 6 major Malaysian news outlets, DeepSeek clustering with Gemini JSON-rescue fallback, grounded fact-checking, breaking news HTML cleaning/deduplication, and URL backfilling. Falls back to deterministic keyword clustering if the Gemini API call fails.
+- **Repo secrets:** `DEEPSEEK_API_KEY` for supplied-data tasks and `GOOGLE_API_KEY` for search-grounded checks and fallback. Without either, clustering falls back to keyword ranking.
 - **Workflow:** `.github/workflows/collect_radar.yml` - scheduled 21:19 UTC (05:19 MYT the next morning) + manual `workflow_dispatch`, commits as `github-actions[bot]` with `contents: write`.
 - The dashboard fetches `/radar.json` (same-origin) and dynamically updates carousel tracks, counters, and bilingual translations.
 
@@ -406,7 +406,7 @@ no key at all.
 school calendar - already mirrored into `slow.json` from the mycal API - into
 the **next 8 weeks of peak travel periods**: school breaks, public holidays and
 long weekends, each with an impact level (`extreme` / `high` / `moderate`) and
-one English sentence written by Gemini. (English only, in both UI languages:
+one English sentence written by DeepSeek (Gemini fallback). (English only, in both UI languages:
 the prompt asks for no other language. A machine-translated second line under
 every card doubled the height of a block whose point is to be compact.) It is
 rendered **in the hero**, in the right-hand column the KPI card strip used to
@@ -420,7 +420,7 @@ block.
 
 The same governing rule as the briefing applies, and it is enforced in code:
 
-- **The calendar is the ground truth, the model writes words.** Gemini only
+- **The calendar is the ground truth, the model writes words.** The model only
   ever receives dates `>= today` - holidays in the past are dropped, ongoing
   school breaks are clamped to start today, and fully-finished breaks are
   removed - so it cannot emit a past date. Every period it returns is

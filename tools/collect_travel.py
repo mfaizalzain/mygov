@@ -5,7 +5,7 @@ Turns the holiday + school calendar (already mirrored into slow.json from
 the mycal API) into a forward-looking "Travel Outlook": the upcoming peak
 travel periods of the next 8 weeks, each with a driver (school break,
 public holiday, long weekend), an impact level, and an English one-liner
-written by Gemini - plus a handful of general travel tips.
+written by DeepSeek (Gemini fallback) - plus a handful of general travel tips.
 
 The same governing rule as collect_insights.py applies: **the calendar is
 the ground truth, the LLM writes words**. Every date the model emits must
@@ -13,13 +13,13 @@ come from the facts it was handed (holidays + school breaks in the
 window). Periods whose dates do not appear in the input are dropped, not
 corrected - a model that invents a peak week is worse than none.
 
-If Gemini is unavailable (no key, 429s exhausted, bad JSON), a
+If both providers are unavailable (no key, 429s exhausted, bad JSON), a
 deterministic fallback is written instead: school breaks become "high"
 periods and major holidays "extreme", all with dates straight from the
 calendar and neutral English text. The card always renders.
 
 Run:  python3 tools/collect_travel.py
-Deps: stdlib only. GOOGLE_API_KEY or GEMINI_API_KEY env var.
+Deps: stdlib only. DEEPSEEK_API_KEY; GOOGLE_API_KEY or GEMINI_API_KEY for fallback.
 """
 import datetime as dt
 import json
@@ -329,7 +329,7 @@ def build_outlook(slow, today):
     if periods:
         out.update({"periods": periods, "tips": tips, "source": provider})
     else:
-        sys.stderr.write("  gemini produced no grounded periods - fallback\n")
+        sys.stderr.write("  model produced no grounded periods - fallback\n")
         out.update(fallback(start, hol, breaks))
     return out
 
