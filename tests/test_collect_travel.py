@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import collect_travel as ct  # noqa: E402
@@ -164,15 +165,10 @@ class TestParseJson(unittest.TestCase):
 
 class TestBuildOutlookFallback(unittest.TestCase):
     def test_no_key_writes_deterministic(self):
-        old = os.environ.get("GOOGLE_API_KEY")
-        os.environ.pop("GOOGLE_API_KEY", None)
-        try:
+        with mock.patch.dict(os.environ, {}, clear=True):
             out = ct.build_outlook(sample_slow(), dt.date(2026, 8, 11))
             self.assertEqual(out["source"], "fallback")
             self.assertTrue(out["periods"])
-        finally:
-            if old is not None:
-                os.environ["GOOGLE_API_KEY"] = old
 
 
 if __name__ == "__main__":

@@ -44,6 +44,7 @@ jobs:
       - name: Run collector
         env:
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: python3 tools/collect_travel.py
 
       - name: Upload travel.json to Cloudflare KV

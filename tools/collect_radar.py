@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """
-mygov Trend Radar collector — Phase 1.5 (Gemini clustering & Grounded Fact-Checking)
+mygov Trend Radar collector — DeepSeek clustering & grounded Gemini fact-checking
 Scoops Malaysia signals (news RSS + Sebenarnya.my fact-check RSS), clusters
-into a ranked top-10 issue list via the Gemini API (gemini-flash-latest,
-free tier), runs grounded fact-checks to extract detailed facts & claims,
+into a ranked top-10 issue list via DeepSeek Flash (Gemini fallback), runs grounded fact-checks to extract detailed facts & claims,
 and writes public/radar.json for the mygov dashboard.
 
 Run:  python3 tools/collect_radar.py
 Output: public/radar.json  (fetched by the dashboard's Trend Radar section)
 
-Gemini key: read from GOOGLE_API_KEY in ~/.hermes/.env (or env).
+Keys: DEEPSEEK_API_KEY for supplied-data tasks; GOOGLE_API_KEY for Gemini.
 Fallback: keyword-frequency clustering if the API call fails — never crash.
 """
-import json, os, re, html, sys, time, datetime, email.utils, urllib.request, urllib.error
+import json, os, re, html, sys, time, datetime, email.utils, urllib.request, urllib.error, hashlib
+from collector_llm import collector_json
 import xml.etree.ElementTree as ET
+from urllib.parse import urlsplit
 from collections import Counter
 
 OUT = "public/radar.json"
@@ -196,32 +197,19 @@ def parse_json_text(text):
     raise ValueError("no JSON object found")
 
 
-def gemini_post(url, body, timeout=90, tries=3):
-    """POST to Gemini, retrying transient failures AND MAX_TOKENS truncation.
-
-    MAX_TOKENS is not transient: the SAME prompt keeps hitting the cap, so a
-    plain retry repeats the cut. On the first MAX_TOKENS we bump maxOutputTokens
-    (double it, capped at 16384) in a fresh body and retry — this lets a large
-    response complete instead of truncating mid-JSON and dumping the caller to
-    the keyword fallback.
-    """
+def gemini_post(url, body, timeout=90, tries=2):
+    """Retry temporary network/server failures once; never repeat truncation."""
     last = None
-    last_truncated = None
     for attempt in range(tries):
         try:
             r = urllib.request.Request(
                 url, data=body, headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(r, timeout=timeout) as resp:
                 d = json.load(resp)
-            if d.get("candidates") and d["candidates"][0].get("finishReason") == "MAX_TOKENS":
-                last_truncated = d
-                # Truncated. Double the output budget and retry.
-                req_body = json.loads(body.decode())
-                cur = req_body.get("generationConfig", {}).get("maxOutputTokens") or 8192
-                req_body.setdefault("generationConfig", {})["maxOutputTokens"] = min(cur * 2, 16384)
-                body = json.dumps(req_body).encode()
-                sys.stderr.write(f"  gemini MAX_TOKENS -> retry with budget {min(cur*2,16384)}\n")
-                continue
+            usage = d.get("usageMetadata") or {}
+            print(f"  gemini: input={usage.get('promptTokenCount', '?')} "
+                  f"output={usage.get('candidatesTokenCount', '?')} "
+                  f"thinking={usage.get('thoughtsTokenCount', '?')}")
             return d
         except urllib.error.HTTPError as e:
             last = e
@@ -233,10 +221,6 @@ def gemini_post(url, body, timeout=90, tries=3):
             sys.stderr.write(f"  gemini {type(e).__name__}, attempt {attempt + 1}/{tries}\n")
         if attempt < tries - 1:
             time.sleep(10 * (attempt + 1))
-    # If all retries still hit MAX_TOKENS, return the last truncated payload so
-    # parse_json_text() -> _repair_truncated_json() can recover complete items.
-    if last_truncated is not None:
-        return last_truncated
     raise last or RuntimeError("gemini failed")
 
 
@@ -364,10 +348,8 @@ def gemini_key():
 
 
 def cluster_with_gemini(signals):
-    """Ask gemini-flash-latest to cluster signals into top-10 issues requiring fact-checking."""
+    """Cluster supplied signals with DeepSeek Flash, falling back to Gemini."""
     key = gemini_key()
-    if not key:
-        return None
     compact = []
     for s in signals[:140]:
         compact.append(f"[{s['source']}] {s['title'][:110]}")
@@ -381,14 +363,8 @@ Return STRICT JSON only (no markdown fence), exactly this shape:
   {{"rank": 1, "title_bm": "short BM title", "title_en": "English title or null",
     "category": "politik|ekonomi|kesihatan|bencana|jenayah|pendidikan|agama|teknologi|antarabangsa|lain",
     "claim": "1 concise sentence describing the circulating claim or rumor",
-    "fact_details": "2-3 detailed sentences explaining the verified facts, official statements, and true context",
     "source_count": 3,
-    "sources": [{{"name": "malaymail", "title": "original headline", "url": ""}}],
-    "fact_check": {{"status": "verified_claim|debunked|misleading|no_check_found",
-      "verdict": "TRUE|FALSE|PARTLY_TRUE|UNVERIFIED",
-      "claim": "circulating claim",
-      "fact_details": "2-3 detailed sentences of verified facts",
-      "sebenarnya_title": "matched sebenarnya post or null", "sebenarnya_url": null}}}}
+    "sources": [{{"name": "malaymail", "title": "original headline"}}]}}
 ]}}
 
 Rules:
@@ -396,17 +372,38 @@ Rules:
 - FILTER OUT standard breaking news, routine accidents, sports scores, daily road/weather updates, and routine political speeches.
 - PERSISTENCE BEATS ONE-DAY SPIKES: topics appearing on MULTIPLE DAYS or across MULTIPLE sources rank higher.
 - Dedupe across sources: same claim/issue = one issue; source_count = distinct sources.
-- sebenarnya signals are official fact-check posts: if one addresses the issue, status=debunked (if false) or verified_claim (if true) or misleading.
-- URLs: fill from the signal urls given (match by source+title); if unmatched, use "".
+- Use only supplied headlines. Copy source names and titles exactly; never guess a URL.
+- Do not decide whether a claim is true or false. A separate grounded search will check it.
 - Exactly 10 issues (fewer only if genuinely fewer distinct issues requiring verification)."""
 
     body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 8192}}).encode()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={key}"
-    d = gemini_post(url, body, timeout=90)
-    text = d["candidates"][0]["content"]["parts"][0]["text"]
-    parsed = parse_json_text(text)
-    return parsed.get("top_issues")
+    def fallback():
+        if not key:
+            return None
+        d = gemini_post(url, body, timeout=90)
+        text = d["candidates"][0]["content"]["parts"][0]["text"]
+        return parse_json_text(text)
+    parsed, provider = collector_json(prompt, "top_issues", 5500, fallback)
+    print(f"  clustering provider: {provider}")
+    if not parsed:
+        return None
+    # Clustering headlines is not verification. Only the subsequent search
+    # can assign a verdict or narrate verified facts.
+    issues = [i for i in parsed["top_issues"] if isinstance(i.get("title_bm"), str)
+              and i["title_bm"].strip()][:10]
+    for issue in issues:
+        issue["title_en"] = issue["title_en"] if isinstance(issue.get("title_en"), str) else None
+        issue["claim"] = issue["claim"] if isinstance(issue.get("claim"), str) else None
+        issue["fact_details"] = None
+        sources = issue.get("sources")
+        issue["sources"] = [dict(name=str(x.get("name") or ""), title=str(x.get("title") or ""), url="")
+                            for x in sources if isinstance(x, dict)] if isinstance(sources, list) else []
+        issue["fact_check"] = {"status": "no_check_found", "verdict": "UNVERIFIED",
+                               "claim": issue.get("claim"), "fact_details": None,
+                               "sebenarnya_title": None, "sebenarnya_url": None}
+    return issues
 
 
 def cluster_keyword(signals):
@@ -499,12 +496,34 @@ def backfill_urls(issues, signals):
         if sb.get("status") != "no_check_found":
             existing_fc["sebenarnya_title"] = sb.get("sebenarnya_title")
             existing_fc["sebenarnya_url"] = sb.get("sebenarnya_url")
-            if existing_fc.get("status") in (None, "no_check_found"):
-                existing_fc["status"] = "debunked"
-                existing_fc["verdict"] = "FALSE"
         issue["fact_check"] = existing_fc
 
     return issues
+
+
+def grounding_sources(candidate):
+    """Only source links from Google response metadata, never model JSON."""
+    metadata = candidate.get("groundingMetadata") or {}
+    found, seen = [], set()
+    for chunk in metadata.get("groundingChunks") or []:
+        web = chunk.get("web") or {}
+        url = web.get("uri")
+        if not isinstance(url, str):
+            continue
+        try:
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                continue
+        except ValueError:
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        title = str(web.get("title") or parsed.hostname)
+        found.append({"name": title, "title": title, "url": url})
+        if len(found) >= 5:
+            break
+    return found
 
 
 def factcheck_with_search(issue):
@@ -513,11 +532,12 @@ def factcheck_with_search(issue):
     Returns dict {status, verdict, claim, fact_details, reason, sources[]}."""
     key = gemini_key()
     if not key:
-        return {"status": "no_check_found", "verdict": "UNVERIFIED", "claim": None, "fact_details": None, "reason": None, "sources": []}
+        return None
     
     title = issue.get("title_bm") or issue.get("title_en") or ""
     prompt = f"""A viral claim, social media rumor, or issue is circulating in Malaysia: "{title}".
 
+Claim to check: {issue.get("claim") or title}.
 Treat it as a claim to verify. Use Google Search to check official statements and fact-checks (from SEBENARNYA.MY, MyCheck.My, Bernama, PDRM, MCMC, or Malaysian ministries).
 
 Reply STRICT JSON only (no markdown):
@@ -538,14 +558,21 @@ Rules:
     body = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
         "tools": [{"google_search": {}}],
-        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 2048},
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 4096},
     }).encode()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={key}"
     try:
         d = gemini_post(url, body, timeout=60)
         text = d["candidates"][0]["content"]["parts"][0]["text"]
+        if d["candidates"][0].get("finishReason") == "MAX_TOKENS":
+            return None
         parsed = parse_json_text(text)
         verdict = parsed.get("verdict", "UNVERIFIED")
+        citations = grounding_sources(d["candidates"][0])
+        grounded = bool(citations)
+        # A confident claim without actual search citations is not verified.
+        if not grounded or verdict not in ("TRUE", "FALSE", "PARTLY_TRUE", "UNVERIFIED"):
+            verdict = "UNVERIFIED"
         status = {
             "TRUE": "verified_claim",
             "PARTLY_TRUE": "misleading",
@@ -555,12 +582,14 @@ Rules:
             "status": status,
             "verdict": verdict,
             "claim": parsed.get("claim") or issue.get("claim") or title,
-            "fact_details": parsed.get("fact_details") or parsed.get("reason"),
-            "reason": parsed.get("reason"),
-            "sources": parsed.get("sources", [])
+            "fact_details": (parsed.get("fact_details") or parsed.get("reason")) if grounded else None,
+            "reason": parsed.get("reason") if grounded else None,
+            "sources": [c["name"] for c in citations],
+            "grounding_sources": citations,
+            "_cacheable": grounded and verdict != "UNVERIFIED"
         }
     except Exception as e:
-        sys.stderr.write(f"  factcheck err: {e}\n")
+        sys.stderr.write(f"  factcheck err: {type(e).__name__}\n")
         return None
 
 
@@ -755,7 +784,7 @@ def is_soft_news(title, url):
     return any(h in t for h in SOFT_TITLE_HINTS)
 
 
-def extract_breaking_news(signals, limit=20):
+def extract_breaking_news(signals, limit=20, previous=None, cache_out=None):
     """Build the breaking-news feed: recent, hard-news, Malaysia-only headlines,
     newest first. The raw feeds are just "latest N per source" — without the
     recency and soft-section filters below the band fills up with day-old
@@ -851,7 +880,32 @@ def extract_breaking_news(signals, limit=20):
                  for _sc, negage, item in scored[:limit * 2]]
     # The editor returns at most EDITOR_LIMIT: a short honest list of genuine
     # breaking news beats 20 slots padded with routine articles.
-    picked = editor_pick_breaking(shortlist, limit=EDITOR_LIMIT)
+    # The current shortlist has already passed the 24h freshness filter.
+    # Hash actual input, not changing "hours ago" labels or score; keep ordered
+    # identity and corroboration so changed candidates always trigger editing.
+    fingerprint = cache_fingerprint([
+        {k: c[3].get(k) for k in ("title", "source", "url", "pub_date", "summary",
+                                  "reported_by", "category")} for c in shortlist])
+    cached = (previous or {}).get("_editor_cache") or {}
+    picked = None
+    if cached.get("fingerprint") == fingerprint and fresh(cached, 12):
+        old = (previous or {}).get("breaking_news") or []
+        current = {(c[3]["source"], c[3]["url"], c[3]["title"]): c[3] for c in shortlist}
+        restored = []
+        for item in old:
+            match = current.get((item.get("source"), item.get("url"), item.get("title")))
+            if not match or not item.get("bullets"):
+                break
+            restored.append({**item, "breaking_score": match["breaking_score"]})
+        if old and len(restored) == len(old):
+            picked = restored
+            if cache_out is not None:
+                cache_out.update(cached)
+            print("  editor: unchanged shortlist, reused fresh ranking")
+    if picked is None:
+        picked = editor_pick_breaking(shortlist, limit=EDITOR_LIMIT)
+        if picked and cache_out is not None:
+            cache_out.update({"fingerprint": fingerprint, "checked_at": utc_now()})
     if picked:
         print(f"  editor: {len(picked)} of {len(shortlist)} candidates cleared the impact threshold")
         return picked
@@ -865,14 +919,14 @@ def extract_breaking_news(signals, limit=20):
 
 
 def editor_pick_breaking(candidates, limit=10):
-    """Gemini as a news-desk editor: rank the shortlist on impact and write the
+    """DeepSeek (Gemini fallback) as a news-desk editor: rank the shortlist on impact and write the
     what/who/impact bullets. Keyword scoring gets the ordering roughly right but
     cannot tell a policy shift from a routine ministerial statement, which is
     the whole difference between a breaking feed and a list of today's articles.
 
     Returns None on any failure so the caller keeps the deterministic order."""
     key = gemini_key()
-    if not key or not candidates:
+    if not candidates:
         return None
 
     lines = []
@@ -934,11 +988,14 @@ Rules:
     body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
                        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 4096}}).encode()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={key}"
-    try:
+    def fallback():
+        if not key:
+            return None
         d = gemini_post(url, body, timeout=90)
-        parsed = parse_json_text(d["candidates"][0]["content"]["parts"][0]["text"])
-    except Exception as e:
-        sys.stderr.write(f"  editor err: {e}\n")
+        return parse_json_text(d["candidates"][0]["content"]["parts"][0]["text"])
+    parsed, provider = collector_json(prompt, "items", 3000, fallback)
+    print(f"  editor provider: {provider}")
+    if not parsed:
         return None
 
     picked = []
@@ -992,9 +1049,48 @@ def fetch_signals():
     return signals
 
 
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def fresh(entry, hours):
+    try:
+        age = (datetime.datetime.now(datetime.timezone.utc) -
+               datetime.datetime.fromisoformat(entry["checked_at"])).total_seconds()
+        return 0 <= age <= hours * 3600
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def cache_fingerprint(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
+def claim_fingerprint(issue):
+    def normal(text):
+        return " ".join(str(text or "").casefold().split())
+    sources = sorted((normal(s.get("name")), normal(s.get("title")), str(s.get("url") or ""))
+                     for s in issue.get("sources", []) if isinstance(s, dict))
+    if not issue.get("claim") or not sources or not any(s[2] for s in sources):
+        return None
+    return cache_fingerprint([normal(issue.get("title_bm")), normal(issue.get("title_en")),
+                              normal(issue.get("claim")), sources,
+                              (issue.get("fact_check") or {}).get("sebenarnya_url")])
+
+
+def load_previous():
+    try:
+        with open(OUT, encoding="utf-8") as f:
+            result = json.load(f)
+        return result if isinstance(result, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def refresh_news_only():
     """Cheap intraday pass: refresh only breaking_news inside the existing
-    radar.json. No Gemini calls, no history merge — the clustered top_issues
+    radar.json. No grounded fact-checks or history merge — the clustered top_issues
     and their fact-checks are left exactly as the daily full run wrote them."""
     print(f"[radar] {datetime.datetime.now():%Y-%m-%d %H:%M} news-only refresh...")
     try:
@@ -1005,12 +1101,14 @@ def refresh_news_only():
         return main()
 
     signals = fetch_signals()
-    breaking = extract_breaking_news(signals, limit=20)
+    editor_cache = {}
+    breaking = extract_breaking_news(signals, limit=20, previous=payload, cache_out=editor_cache)
     if not breaking:
         sys.stderr.write("[radar] no breaking stories parsed — keeping previous feed\n")
         return
 
     payload["breaking_news"] = breaking
+    payload["_editor_cache"] = editor_cache
     payload["news_updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     payload["total_signals"] = len(signals)
     with open(OUT, "w", encoding="utf-8") as f:
@@ -1020,6 +1118,7 @@ def refresh_news_only():
 
 def main():
     print(f"[radar] {datetime.datetime.now():%Y-%m-%d %H:%M} collecting...")
+    previous = load_previous()
     signals = fetch_signals()
 
     merged = merge_history(signals)
@@ -1031,7 +1130,7 @@ def main():
     except Exception as e:
         sys.stderr.write(f"  gemini err: {e}\n")
     if issues:
-        print(f"  gemini: {len(issues)} issues")
+        print(f"  model: {len(issues)} issues")
     else:
         issues = cluster_keyword(merged)
         print(f"  fallback keyword clustering: {len(issues)} issues")
@@ -1044,26 +1143,40 @@ def main():
     # Grounded fact-check (Gemini + Google Search) on top 8 issues - extract rich claims & fact_details
     seben_fc = [i.get("fact_check", {}) for i in issues]
     checked = 0
+    reused = 0
+    old_cache = previous.get("_factcheck_cache") or {}
+    factcheck_cache = {}
     for idx, i in enumerate(issues[:8]):
-        fc = factcheck_with_search(i)
+        # Keyword fallback has no identified claim; searching a single word
+        # wastes tokens and may publish an unrelated result.
+        if not i.get("claim"):
+            continue
+        fingerprint = claim_fingerprint(i)
+        entry = (old_cache.get(fingerprint) or {}) if fingerprint else {}
+        if fresh(entry, 48) and isinstance(entry.get("result"), dict):
+            fc = dict(entry["result"])
+            factcheck_cache[fingerprint] = entry
+            reused += 1
+        else:
+            fc = factcheck_with_search(i)
+            if fc and fc.pop("_cacheable", False) and fingerprint:
+                factcheck_cache[fingerprint] = {"checked_at": utc_now(), "result": dict(fc)}
         if fc and fc.get("verdict"):
             checked += 1
             sb = seben_fc[idx] or {}
-            if sb.get("status") != "no_check_found":
+            if sb.get("sebenarnya_url"):
                 fc["sebenarnya_title"] = sb.get("sebenarnya_title")
                 fc["sebenarnya_url"] = sb.get("sebenarnya_url")
-                if fc.get("status") in (None, "no_check_found"):
-                    fc["status"] = sb.get("status")
-                    fc["verdict"] = sb.get("verdict") or fc.get("verdict")
 
             # Attach root-level claim and fact_details for easy rendering
             i["claim"] = fc.get("claim")
             i["fact_details"] = fc.get("fact_details")
             i["fact_check"] = fc
 
-    print(f"  grounded fact-check: {checked} issues verified with rich fact details")
+    print(f"  fact-check: {checked} results ({reused} reused within 48h)")
 
-    breaking = extract_breaking_news(signals, limit=20)
+    editor_cache = {}
+    breaking = extract_breaking_news(signals, limit=20, previous=previous, cache_out=editor_cache)
     print(f"  extracted breaking news: {len(breaking)} stories")
 
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -1076,6 +1189,8 @@ def main():
         "total_signals": len(signals),
         "history_window_signals": len(merged),
         "history_days": HISTORY_DAYS,
+        "_editor_cache": editor_cache,
+        "_factcheck_cache": factcheck_cache,
     }
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=1)

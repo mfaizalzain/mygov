@@ -8761,7 +8761,16 @@ function radarDetail(i){
   /* Keep sources the URL backfill could not resolve: the list below renders
      them as plain text. Dropping them left issues with no attribution at all,
      which is worse than an unlinked outlet name. */
-  const srcs = (i.sources || []).filter(s => s && (s.name || s.title));
+  // Actual search citation metadata is preferred to the original headlines.
+  const srcs = [...(Array.isArray(fc.grounding_sources) ? fc.grounding_sources : []),
+                ...(Array.isArray(i.sources) ? i.sources : [])].filter(s => s && (s.name || s.title));
+  const seen = new Set();
+  const uniqueSrcs = srcs.filter(s => {
+    const key = s.url || s.title || s.name;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   return `<div class="rd-back" id="radar-modal" role="dialog" aria-modal="true" aria-labelledby="rd-modal-title">
     <div class="rd-card card" tabindex="-1">
       <div class="rd-handle" aria-hidden="true"></div>
@@ -8793,8 +8802,8 @@ function radarDetail(i){
         ${reason ? `<p class="rd-reason">${esc(reason)}</p>` : ""}
         ${fc.sebenarnya_url && safeUrl(fc.sebenarnya_url) ? `<a class="rd-sb" href="${esc(fc.sebenarnya_url)}" target="_blank" rel="noopener">
           ${T("Official Sebenarnya.my fact-check")} ↗</a>` : ""}
-        ${srcs.length ? `<h5 class="rd-src-h">${T("Sources")}</h5>
-          <ol class="rd-srcs">${srcs.slice(0,5).map(s => {
+        ${uniqueSrcs.length ? `<h5 class="rd-src-h">${T("Sources")}</h5>
+          <ol class="rd-srcs">${uniqueSrcs.slice(0,5).map(s => {
             const href = safeUrl(s.url);
             const label = esc(s.title || s.name);
             return `<li>${href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${label}</a>` : label}
@@ -10138,7 +10147,7 @@ const META = {
     eps:["/gtfs-realtime/vehicle-position/ktmb","myrapidbus.prasarana.com.my kiosk feed (via /api/rapid)"] },
   travel:{ title:"Travel Outlook",
     desc:"Upcoming peak travel windows for Malaysia - school breaks, public holidays and long weekends - with what to expect and how to plan around them.",
-    how:"Peak periods are derived from the official holiday calendar (JPM BKPP gazette via the mycal API, mirrored into slow.json) and the KPM school calendar. The dates themselves are never guessed: a weekly collector sends only the upcoming holidays and school breaks to Gemini, which writes the plain-language outlook and tips; if the model is unavailable a deterministic fallback from the same calendar is served instead, so the card always renders.",
+    how:"Peak periods are derived from the official holiday calendar (JPM BKPP gazette via the mycal API, mirrored into slow.json) and the KPM school calendar. The dates themselves are never guessed: a weekly collector sends only the upcoming holidays and school breaks to DeepSeek Flash (with Gemini as a fallback), which writes the plain-language outlook and tips; if the model is unavailable a deterministic fallback from the same calendar is served instead, so the card always renders.",
     eps:["mycal-api.huijun00100101.workers.dev/v1/holidays","mycal-api.huijun00100101.workers.dev/v1/school/holidays","travel.json (KV)"] },
 };
 const LOADERS = {

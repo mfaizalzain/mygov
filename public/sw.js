@@ -288,7 +288,8 @@
    Leaflet popups and the dark OSM basemap are themed, and the postcode
    clear button plus its placeholder are translated - so the cached shell
    must be replaced rather than replayed. */
-const VERSION    = "mygov-v91";
+/* v92: accurate travel model methodology and actual grounded search links. */
+const VERSION    = "mygov-v92";
 const SHELL      = `${VERSION}-shell`;
 const API_CACHE  = `${VERSION}-api`;
 const KEEP       = new Set([SHELL, API_CACHE]);
