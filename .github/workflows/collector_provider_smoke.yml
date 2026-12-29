@@ -1,0 +1,31 @@
+# Standalone, non-publishing smoke test; no Cloudflare or Gemini credentials.
+name: Collector provider smoke
+on:
+  push:
+    branches: [dot/deepseek-cost-reduction]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'mfaizalzain/mygov' && github.ref == 'refs/heads/dot/deepseek-cost-reduction'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+      - run: python3 -m unittest discover -s tests -p test_collector_llm.py
+      - name: Test DeepSeek JSON endpoint with synthetic data
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          PYTHONPATH=tools python3 - <<'PY'
+          from collector_llm import deepseek_json
+          result = deepseek_json(
+              'Return only JSON {"items":[{"index":0}]} exactly, no other content.',
+              100, "items")
+          assert result == {"items": [{"index": 0}]}, "DeepSeek smoke failed"
+          print("DeepSeek JSON smoke passed")
+          PY

@@ -29,6 +29,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collector_llm import collector_json, deepseek_key
 
 OUT = "public/travel.json"
 WINDOW_DAYS = 56            # 8 weeks ahead
@@ -57,7 +58,7 @@ def gemini_key():
             or os.environ.get("GEMINI_API_KEY") or "").strip()
 
 
-def gemini_call(key, body, tries=3):
+def gemini_call(key, body, tries=2):
     """POST to Gemini, retrying transient failures (same policy as the
     insights collector). Only aggregate public calendar data is sent."""
     last = None
@@ -266,8 +267,8 @@ def build_outlook(slow, today):
         sys.stderr.write("  no holidays or school breaks in window - empty\n")
         return out
 
-    if not key:
-        sys.stderr.write("  no GOOGLE_API_KEY - writing deterministic fallback\n")
+    if not key and not deepseek_key():
+        sys.stderr.write("  no AI API key - writing deterministic fallback\n")
         out.update(fallback(start, hol, breaks))
         return out
 
@@ -279,23 +280,17 @@ def build_outlook(slow, today):
         # Headroom for thinking tokens, like collect_insights.py.
         "generationConfig": {"temperature": 0.3, "maxOutputTokens": 4096},
     }).encode("utf-8")
-    try:
+    def gemini_fallback():
+        if not key:
+            return None
         payload = gemini_call(key, body)
         cand = (payload.get("candidates") or [{}])[0]
         parts = (cand.get("content") or {}).get("parts") or [{}]
-        text = parts[0].get("text") or ""
-        if not text.strip():
-            reason = cand.get("finishReason", "unknown")
-            sys.stderr.write(f"  gemini empty reply (finishReason={reason})\n")
-            raise ValueError("empty")
-    except Exception as e:
-        sys.stderr.write(f"  gemini failed: {e} - fallback\n")
-        out.update(fallback(start, hol, breaks))
-        return out
-
-    parsed = parse_json(text)
+        return parse_json(parts[0].get("text") or "")
+    prompt = json.loads(body)["contents"][0]["parts"][0]["text"]
+    parsed, provider = collector_json(prompt, "periods", 1800, gemini_fallback)
+    print(f"  periods provider: {provider}")
     if not parsed:
-        sys.stderr.write("  gemini JSON unparseable - fallback\n")
         out.update(fallback(start, hol, breaks))
         return out
 
@@ -332,7 +327,7 @@ def build_outlook(slow, today):
             tips.append({"t_en": en_t})
 
     if periods:
-        out.update({"periods": periods, "tips": tips, "source": "gemini"})
+        out.update({"periods": periods, "tips": tips, "source": provider})
     else:
         sys.stderr.write("  gemini produced no grounded periods - fallback\n")
         out.update(fallback(start, hol, breaks))

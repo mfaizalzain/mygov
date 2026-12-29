@@ -48,11 +48,14 @@ jobs:
         env:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-        run: python3 tools/kv_upload.py pull --allow-missing radar_history tools/radar_history.json
+        run: |
+          python3 tools/kv_upload.py pull --allow-missing radar_history tools/radar_history.json
+          python3 tools/kv_upload.py pull --allow-missing radar public/radar.json
 
-      - name: Run collector (Gemini clustering)
+      - name: Run collector (DeepSeek clustering, Gemini fact-checks)
         env:
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
           python3 tools/collect_radar.py
 

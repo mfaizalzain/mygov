@@ -108,7 +108,7 @@ A dual-mode intelligence hub for Malaysia's hot issues, viral claims, and real-t
 
 Trend Radar provides a zero-clutter segmented switcher in its header band to toggle between two views without adding extra vertical layout sections:
 
-1. **🔥 Viral & Fact-Checks**: Top 10 viral controversies and circulating rumors clustered daily by Gemini (`gemini-flash-latest`), paired with grounded web search fact-checks and Sebenarnya post matches (`verified_claim` / `misleading` / `debunked` / `no_check_found`). Includes claim quotes, official verdicts, detailed facts, and source links.
+1. **🔥 Viral & Fact-Checks**: Top 10 viral controversies and circulating rumors clustered daily by DeepSeek Flash (Gemini fallback), paired with Gemini-grounded web search fact-checks and Sebenarnya post matches (`verified_claim` / `misleading` / `debunked` / `no_check_found`). Includes claim quotes, official verdicts, detailed facts, and source links.
 2. **⚡ Breaking News**: Live Malaysian breaking news wire featuring source badges (`BERNAMA`, `MALAY MAIL`, `FMT`, `UTUSAN`, `ASTRO AWANI`), relative timestamps (`15m ago`), auto-classified categories (`politik`, `ekonomi`, `jenayah`, `bencana`, `kesihatan`, `sukan`, `nasional`), and a reading modal with full summary and direct source link.
 
 ### Pipeline

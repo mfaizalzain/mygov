@@ -3,7 +3,7 @@ name: Update Breaking News
 # Intraday refresh of the Trend Radar's breaking-news feed only. The clustered
 # top issues + Gemini fact-checks stay on their once-daily run (collect_radar)
 # — this job re-reads the RSS wires three times a day and splices the new
-# headlines into the existing radar.json, so it costs no Gemini quota.
+# headlines into the existing radar.json, using DeepSeek for changed input (Gemini fallback).
 
 on:
   schedule:
@@ -52,12 +52,12 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
         run: python3 tools/kv_upload.py pull --allow-missing radar public/radar.json
 
-      # One gemini-flash call per run ranks the shortlist on impact and writes
-      # the bullets. Three calls a day sits inside the free tier; without the
-      # key the collector falls back to keyword ranking rather than failing.
+      # Reuse a fresh ranking for unchanged input; otherwise use DeepSeek,
+      # then Gemini or deterministic keyword ranking if unavailable.
       - name: Refresh breaking news
         env:
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: python3 tools/collect_radar.py --news-only
 
       - name: Upload data to Cloudflare KV

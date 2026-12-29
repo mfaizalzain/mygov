@@ -98,7 +98,7 @@ class TestRadar(unittest.TestCase):
         # silently ran the deterministic path instead. The assertions below
         # describe that deterministic path: `rank` is only set there, and
         # `category` is categorize_headline's output, not the editor's.
-        with mock.patch.object(cr, "gemini_key", return_value=None):
+        with mock.patch.object(cr, "gemini_key", return_value=None), mock.patch.dict(os.environ, {}, clear=True):
             breaking = cr.extract_breaking_news(signals, limit=10)
 
         # Four signals in, two out: the sebenarnya fact-check is excluded as a
@@ -180,9 +180,8 @@ class TestParseJsonTruncation(unittest.TestCase):
         self.assertIn("top_issues", parsed)
         self.assertEqual(parsed["top_issues"][0]["rank"], 1)
 
-    def test_gemini_post_retries_on_max_tokens(self):
-        # The auto-retry on MAX_TOKENS must bump the budget, not resend the
-        # same truncation.
+    def test_gemini_post_does_not_retry_max_tokens(self):
+        # Truncation must never repeatedly increase API spend.
         calls = {"n": 0}
         req_bodies = []
 
@@ -198,9 +197,9 @@ class TestParseJsonTruncation(unittest.TestCase):
         with mock.patch.object(cr.urllib.request, "urlopen", side_effect=fake_urlopen):
             d = cr.gemini_post("http://x", json.dumps({
                 "generationConfig": {"maxOutputTokens": 8192}}).encode())
-        self.assertEqual(calls["n"], 2)
-        # Second request carried a doubled budget.
-        self.assertIn("maxOutputTokens\": 16384", req_bodies[1])
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual(d["candidates"][0]["finishReason"], "MAX_TOKENS")
+        self.assertIn("maxOutputTokens\": 8192", req_bodies[0])
 
 
 class _FakeResp:

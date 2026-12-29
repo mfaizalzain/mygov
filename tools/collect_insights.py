@@ -6,7 +6,7 @@ AI call and the page still works offline:
 
   public/forecasts.json  statistically computed, with prediction intervals
   public/insights.json   a bilingual "Today in Malaysia" briefing, written by
-                         Gemini but carrying only numbers the statistics
+                         DeepSeek (Gemini fallback) but carrying only numbers the statistics
                          produced
 
 The governing rule is **statistics for numbers, LLM for words**, and it is
@@ -42,6 +42,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collector_llm import collector_json, deepseek_key
 
 OUT_FC = "public/forecasts.json"
 OUT_IN = "public/insights.json"
@@ -311,7 +312,7 @@ def gemini_key():
             or os.environ.get("GEMINI_API_KEY") or "").strip()
 
 
-def gemini_call(key, body, tries=3):
+def gemini_call(key, body, tries=2):
     """POST to Gemini, retrying transient failures.
 
     The project runs on a free-tier key, which is exactly where 429s happen,
@@ -407,8 +408,8 @@ def build_brief(slow, health, prices, radar, fc, hits):
     facts = build_facts(slow, health, prices, radar, fc, hits)
     key = gemini_key()
     out = {"generated": today_myt(), "bullets": []}
-    if not key:
-        sys.stderr.write("  no GOOGLE_API_KEY - writing empty brief\n")
+    if not key and not deepseek_key():
+        sys.stderr.write("  no AI API key - writing empty brief\n")
         out["error"] = "no key"
         return out
 
@@ -426,26 +427,19 @@ def build_brief(slow, health, prices, radar, fc, hits):
         # budget for both halves the way collect_radar.py does.
         "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096},
     }).encode("utf-8")
-    try:
+    def fallback():
+        if not key:
+            return None
         payload = gemini_call(key, body)
         cand = (payload.get("candidates") or [{}])[0]
         parts = (cand.get("content") or {}).get("parts") or [{}]
-        text = parts[0].get("text") or ""
-        # An empty reply is a distinct failure from a refused or malformed one,
-        # and the reason matters: MAX_TOKENS means the budget was consumed
-        # before any answer was emitted. Say so rather than reporting "0
-        # bullets" as though the day were simply quiet.
-        if not text.strip():
-            reason = cand.get("finishReason", "unknown")
-            sys.stderr.write(f"  gemini returned no text (finishReason={reason})\n")
-            out["error"] = f"empty:{reason}"
-            return out
-    except Exception as e:
-        sys.stderr.write(f"  gemini failed: {e}\n")
-        out["error"] = "gemini"
+        return parse_json(parts[0].get("text") or "")
+    prompt = json.loads(body)["contents"][0]["parts"][0]["text"]
+    parsed, provider = collector_json(prompt, "bullets", 1400, fallback)
+    print(f"  bullets provider: {provider}")
+    if not parsed:
+        out["error"] = "llm"
         return out
-
-    parsed = parse_json(text)
     raw = (parsed or {}).get("bullets") or []
     kept, dropped = [], 0
     for b in raw:

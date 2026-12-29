@@ -31,6 +31,7 @@ jobs:
       contents: read
     env:
       GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
     steps:
       - name: Checkout repository
         # SHA-pinned (checkout v5.1.0, setup-python v6.3.0) so a retargeted
@@ -117,7 +118,7 @@ jobs:
           print(f"ok: {n} forecast series, {bullets_n} bullets, {anom_n} anomalies | push: {' '.join(keys)}")
           PY
 
-      # Only push keys freshly produced in this run (skip insights if Gemini
+      # Only push keys freshly produced in this run (skip insights if the model
       # yielded 0 bullets so yesterday's brief stays intact in KV).
       - name: Upload data to Cloudflare KV
         env:
