@@ -36,5 +36,5 @@ jobs:
           assert result, "No JSON verification result"
           print("verdict=", result.get("verdict"), "citations=", len(result.get("grounding_sources") or []))
           assert result.get("grounding_sources"), "Real grounding links absent"
-          print("Gemini low-thinking grounded smoke passed")
+          print("Gemini grounded smoke passed")
           PY

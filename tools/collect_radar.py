@@ -22,7 +22,6 @@ HISTORY = "tools/radar_history.json"
 HISTORY_DAYS = 7
 UA = {"User-Agent": "mygov-radar/0.1 (+https://malaysia-at-a-glance.com)"}
 GEMINI_MODEL = "gemini-flash-latest"
-GROUNDED_MODEL = "gemini-3.8-flash"
 
 NEWS_FEEDS = [
     # /rss is Malay Mail's "All" feed — mostly world & lifestyle wire copy.
@@ -559,10 +558,9 @@ Rules:
     body = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
         "tools": [{"google_search": {}}],
-        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 3072,
-                             "thinkingConfig": {"thinkingLevel": "low"}},
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 4096},
     }).encode()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GROUNDED_MODEL}:generateContent?key={key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={key}"
     try:
         d = gemini_post(url, body, timeout=60)
         text = d["candidates"][0]["content"]["parts"][0]["text"]
